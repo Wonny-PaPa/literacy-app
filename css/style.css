@@ -704,3 +704,213 @@ body.dark .sentence.core-sent-hi {
   text-decoration-color: #2dd4bf;
   background: rgba(45, 212, 191, 0.16);
 }
+
+
+/* === 태블릿 최적화 (드로어, 뷰 전환, 컴팩트 툴바, dvh 대응) === */
+html, body {
+  height: 100dvh;
+}
+.app-shell {
+  height: calc(100dvh - 54px);
+}
+.view-controls, .font-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sidebar-backdrop {
+  display: none;
+  position: fixed;
+  inset: 54px 0 0 0;
+  background: rgba(15, 23, 42, 0.42);
+  z-index: 15;
+  backdrop-filter: blur(1px);
+}
+.sidebar-backdrop.show {
+  display: block;
+}
+
+/* 단일 뷰 집중 모드 (지문 크게 / 문제 크게) */
+.workspace.view-passage {
+  grid-template-columns: 1fr !important;
+  grid-template-rows: 1fr !important;
+}
+.workspace.view-passage .study-pane {
+  display: none;
+}
+.workspace.view-passage .passage-pane {
+  border-right: none;
+  border-bottom: none;
+}
+
+.workspace.view-study {
+  grid-template-columns: 1fr !important;
+  grid-template-rows: 1fr !important;
+}
+.workspace.view-study .passage-pane {
+  display: none;
+}
+
+/* 태블릿(세로·일반 가로 1080px 이하) 드로어 및 레이아웃 최적화 */
+@media (max-width: 1080px) {
+  .sidebar {
+    position: fixed;
+    top: 54px;
+    left: 0;
+    bottom: 0;
+    width: min(320px, 84vw);
+    min-width: 0;
+    margin-left: 0;
+    transform: translateX(0);
+    transition: transform 0.22s ease;
+    box-shadow: 6px 0 24px rgba(0, 0, 0, 0.22);
+    z-index: 25;
+  }
+  .sidebar.collapsed {
+    margin-left: 0;
+    transform: translateX(-105%);
+  }
+
+  .app-header {
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .brand h1 {
+    font-size: 14.5px;
+    white-space: nowrap;
+  }
+  .badge {
+    display: none;
+  }
+  .tool-btn {
+    padding: 6px 8px;
+    font-size: 12.5px;
+  }
+
+  .pane-toolbar {
+    padding: 6px 10px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .pane-toolbar::-webkit-scrollbar { display: none; }
+  .passage-meta {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+  .pen-toolbar {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+
+  .study-assist-bar {
+    padding: 6px 10px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .study-assist-bar::-webkit-scrollbar { display: none; }
+  .assist-left {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+  .assist-info {
+    white-space: nowrap;
+  }
+
+  .passage-scroll {
+    padding: 16px 16px 40px;
+  }
+  .passage-title {
+    font-size: 18px;
+    margin-bottom: 14px;
+  }
+}
+
+/* 태블릿 세로 모드: 지문 56% / 문제 44% 비율로 쾌적하게 분할 */
+@media (max-width: 960px) and (orientation: portrait) {
+  .workspace {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1.25fr 1fr;
+  }
+  .passage-pane {
+    border-right: none;
+    border-bottom: 2px solid var(--border);
+  }
+}
+
+/* 태블릿 가로 모드: 좌우 52% / 48% 분할 유지 */
+@media (min-width: 720px) and (orientation: landscape) {
+  .workspace {
+    grid-template-columns: 1.12fr 0.96fr;
+    grid-template-rows: 1fr;
+  }
+  .passage-pane {
+    border-right: 1px solid var(--border);
+    border-bottom: none;
+  }
+}
+
+
+/* === 사이드바 접기 & 필터 영역 접기 === */
+.sidebar-head {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-alt);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.sidebar-head-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+.sidebar-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.mini-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.mini-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.filter-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.filter-controls.collapsed {
+  display: none;
+}
+
+
+/* === 근거 문장 토글 및 해제 버튼 === */
+.assist-btn.hidden {
+  display: none;
+}
+.assist-btn.ev-clear-btn {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: var(--warn);
+}
+.secondary-btn.ev-active {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: var(--warn);
+  font-weight: 600;
+}

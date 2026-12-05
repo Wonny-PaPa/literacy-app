@@ -24,6 +24,11 @@
       </div>
     </div>
     <div class="header-right">
+      <div class="view-controls" title="화면 배치 전환">
+        <button id="btnViewSplit" class="tool-btn active" data-view="split">분할</button>
+        <button id="btnViewPassage" class="tool-btn" data-view="passage">지문</button>
+        <button id="btnViewStudy" class="tool-btn" data-view="study">문제</button>
+      </div>
       <div class="font-controls">
         <button id="btnFontDown" class="tool-btn" title="글자 작게">가-</button>
         <button id="btnFontUp" class="tool-btn" title="글자 크게">가+</button>
@@ -35,37 +40,47 @@
   <div class="app-shell">
     <!-- 좌측 세트 목록 사이드바 -->
     <aside id="sidebar" class="sidebar">
-      <div class="sidebar-filters">
-        <input id="searchInput" type="search" placeholder="제목·키워드·출처 검색..." autocomplete="off" />
-        <div class="filter-row">
-          <select id="yearFilter"><option value="all">전체 연도</option></select>
-          <select id="domainFilter">
-            <option value="all">전체 영역</option>
-            <option value="인문">인문·철학·언어</option>
-            <option value="사회">사회·법·경제</option>
-            <option value="과학">과학·기술·수학</option>
-            <option value="예술">예술·디자인</option>
-            <option value="독서">독서 이론</option>
-          </select>
+      <div class="sidebar-head">
+        <span class="sidebar-head-title">지문 목록</span>
+        <div class="sidebar-head-actions">
+          <button id="btnFilterCollapse" class="mini-btn" title="검색·필터 접기/펼치기">필터 접기 ▲</button>
+          <button id="btnSidebarClose" class="mini-btn" title="목록 패널 접기">◀ 접기</button>
         </div>
-        <div class="filter-row">
-          <select id="tierFilter">
-            <option value="all">전체 난이도</option>
-            <option value="1">Lv.1 입문</option>
-            <option value="2">Lv.2 표준</option>
-            <option value="3">Lv.3 고난도</option>
-          </select>
-          <select id="statusFilter">
-            <option value="all">전체 상태</option>
-            <option value="unsolved">미풀이</option>
-            <option value="solved">풀이 완료</option>
-            <option value="bookmark">북마크</option>
-          </select>
+      </div>
+      <div class="sidebar-filters">
+        <div id="filterControls" class="filter-controls">
+          <input id="searchInput" type="search" placeholder="제목·키워드·출처 검색..." autocomplete="off" />
+          <div class="filter-row">
+            <select id="yearFilter"><option value="all">전체 연도</option></select>
+            <select id="domainFilter">
+              <option value="all">전체 영역</option>
+              <option value="인문">인문·철학·언어</option>
+              <option value="사회">사회·법·경제</option>
+              <option value="과학">과학·기술·수학</option>
+              <option value="예술">예술·디자인</option>
+              <option value="독서">독서 이론</option>
+            </select>
+          </div>
+          <div class="filter-row">
+            <select id="tierFilter">
+              <option value="all">전체 난이도</option>
+              <option value="1">Lv.1 입문</option>
+              <option value="2">Lv.2 표준</option>
+              <option value="3">Lv.3 고난도</option>
+            </select>
+            <select id="statusFilter">
+              <option value="all">전체 상태</option>
+              <option value="unsolved">미풀이</option>
+              <option value="solved">풀이 완료</option>
+              <option value="bookmark">북마크</option>
+            </select>
+          </div>
         </div>
         <div class="progress-summary" id="progressSummary"></div>
       </div>
       <div id="setList" class="set-list"></div>
     </aside>
+    <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
 
     <!-- 메인 워크스페이스 (태블릿 좌우 분할) -->
     <main class="workspace">
@@ -93,6 +108,7 @@
           <div class="assist-left">
             <button id="btnToggleAllSummaries" class="assist-btn" title="모든 문단의 한 줄 요약을 한 번에 펼치거나 접습니다">📝 문단 요약 전체</button>
             <button id="btnToggleCoreCopy" class="assist-btn" title="필사할 핵심 문단(1~2개)과 정의·원리 문장을 표시합니다">✍️ 필사 핵심 표시</button>
+            <button id="btnClearEvidence" class="assist-btn ev-clear-btn hidden" title="강조된 근거 문장 형광색을 해제합니다">✕ 근거 해제</button>
           </div>
           <span id="coreCopyInfo" class="assist-info"></span>
         </div>
@@ -109,14 +125,14 @@
       <!-- 오른쪽: 문제 풀이 / Q&A 카드 / 지문 가이드 -->
       <section class="pane study-pane">
         <div class="tabs">
-          <button class="tab-btn active" data-tab="questions">기출 문제 <span id="qCountBadge" class="mini-badge">0</span></button>
-          <button class="tab-btn" data-tab="qa">핵심 Q&amp;A <span id="qaCountBadge" class="mini-badge">0</span></button>
+          <button class="tab-btn active" data-tab="qa">핵심 Q&amp;A <span id="qaCountBadge" class="mini-badge">0</span></button>
           <button class="tab-btn" data-tab="guide">지문 가이드</button>
+          <button class="tab-btn" data-tab="questions">기출 문제 <span id="qCountBadge" class="mini-badge">0</span></button>
         </div>
 
-        <div id="tabQuestions" class="tab-panel active"></div>
-        <div id="tabQa" class="tab-panel"></div>
+        <div id="tabQa" class="tab-panel active"></div>
         <div id="tabGuide" class="tab-panel"></div>
+        <div id="tabQuestions" class="tab-panel"></div>
       </section>
     </main>
   </div>

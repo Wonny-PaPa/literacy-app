@@ -11,10 +11,16 @@
   let allSummariesOpen = false;
   let coreCopyVisible = false;
   let currentCoreInfo = { paraNums: [], sentIdxs: [], reasons: {} };
+  let activeEvidenceKey = null;
 
   const els = {
     sidebar: document.getElementById("sidebar"),
+    sidebarBackdrop: document.getElementById("sidebarBackdrop"),
+    workspace: document.querySelector(".workspace"),
     btnSidebarToggle: document.getElementById("btnSidebarToggle"),
+    btnSidebarClose: document.getElementById("btnSidebarClose"),
+    btnFilterCollapse: document.getElementById("btnFilterCollapse"),
+    filterControls: document.getElementById("filterControls"),
     headerStats: document.getElementById("headerStats"),
     btnFontDown: document.getElementById("btnFontDown"),
     btnFontUp: document.getElementById("btnFontUp"),
@@ -39,6 +45,7 @@
     btnClearCanvas: document.getElementById("btnClearCanvas"),
     btnToggleAllSummaries: document.getElementById("btnToggleAllSummaries"),
     btnToggleCoreCopy: document.getElementById("btnToggleCoreCopy"),
+    btnClearEvidence: document.getElementById("btnClearEvidence"),
     coreCopyInfo: document.getElementById("coreCopyInfo"),
     qCountBadge: document.getElementById("qCountBadge"),
     qaCountBadge: document.getElementById("qaCountBadge"),
@@ -258,6 +265,10 @@
       els.yearFilter.appendChild(opt);
     });
 
+    // 태블릿/모바일(1080px 이하)에서는 사이드바를 기본 닫힘 상태로 시작
+    if (window.innerWidth <= 1080) {
+      els.sidebar.classList.add("collapsed");
+    }
     bindEvents();
     applyFilters();
 
@@ -266,9 +277,50 @@
   }
 
   function bindEvents() {
+    function syncBackdrop() {
+      const isOpen = !els.sidebar.classList.contains("collapsed");
+      const show = isOpen && window.innerWidth <= 1080;
+      if (els.sidebarBackdrop) els.sidebarBackdrop.classList.toggle("show", show);
+    }
+
     els.btnSidebarToggle.addEventListener("click", () => {
       els.sidebar.classList.toggle("collapsed");
-      setTimeout(resizeCanvas, 220);
+      syncBackdrop();
+      setTimeout(() => resizeCanvas(), 240);
+    });
+
+    if (els.sidebarBackdrop) {
+      els.sidebarBackdrop.addEventListener("click", () => {
+        els.sidebar.classList.add("collapsed");
+        syncBackdrop();
+      });
+    }
+
+    if (els.btnSidebarClose) {
+      els.btnSidebarClose.addEventListener("click", () => {
+        els.sidebar.classList.add("collapsed");
+        syncBackdrop();
+        setTimeout(() => resizeCanvas(), 240);
+      });
+    }
+
+    if (els.btnFilterCollapse && els.filterControls) {
+      els.btnFilterCollapse.addEventListener("click", () => {
+        const isCollapsed = els.filterControls.classList.toggle("collapsed");
+        els.btnFilterCollapse.textContent = isCollapsed ? "필터 펼치기 ▼" : "필터 접기 ▲";
+      });
+    }
+
+    document.querySelectorAll("[data-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = btn.dataset.view;
+        document.querySelectorAll("[data-view]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        els.workspace.classList.remove("view-passage", "view-study");
+        if (mode === "passage") els.workspace.classList.add("view-passage");
+        if (mode === "study") els.workspace.classList.add("view-study");
+        setTimeout(() => resizeCanvas(), 120);
+      });
     });
 
     els.btnFontDown.addEventListener("click", () => {
@@ -339,6 +391,11 @@
       applyCoreCopyHighlight(coreCopyVisible);
       requestAnimationFrame(() => resizeCanvas());
     });
+
+    // 근거 문장 하이라이트 해제 버튼
+    if (els.btnClearEvidence) {
+      els.btnClearEvidence.addEventListener("click", () => clearEvidence());
+    }
 
     document.querySelectorAll("[data-tool]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -460,6 +517,8 @@
 
     allSummariesOpen = false;
     coreCopyVisible = false;
+    activeEvidenceKey = null;
+    if (els.btnClearEvidence) els.btnClearEvidence.classList.add("hidden");
     els.btnToggleAllSummaries.classList.remove("active");
     els.btnToggleAllSummaries.textContent = "📝 문단 요약 전체";
     els.btnToggleCoreCopy.classList.remove("core-active");
@@ -479,6 +538,10 @@
     renderGuide(found);
     renderSetList();
 
+    if (window.innerWidth <= 1080) {
+      els.sidebar.classList.add("collapsed");
+      if (els.sidebarBackdrop) els.sidebarBackdrop.classList.remove("show");
+    }
     els.passageScroll.scrollTop = 0;
     requestAnimationFrame(() => resizeCanvas(true));
   }
@@ -550,9 +613,34 @@
     });
   }
 
-  function highlightEvidence(indices) {
+  function syncEvidenceButtons() {
+    document.querySelectorAll(".ev-toggle-btn").forEach((btn) => {
+      const isAct = activeEvidenceKey && btn.dataset.evKey === activeEvidenceKey;
+      btn.classList.toggle("ev-active", !!isAct);
+      btn.textContent = isAct ? "✕ 근거 해제" : (btn.dataset.evLabel || "🔎 근거 문장");
+    });
+    if (els.btnClearEvidence) {
+      els.btnClearEvidence.classList.toggle("hidden", !activeEvidenceKey);
+    }
+  }
+
+  function clearEvidence() {
+    activeEvidenceKey = null;
     document.querySelectorAll(".sentence.evidence-hi").forEach((el) => el.classList.remove("evidence-hi"));
-    if (!indices || !indices.length) return;
+    syncEvidenceButtons();
+  }
+
+  function highlightEvidence(indices, evKey = null) {
+    if (evKey && activeEvidenceKey === evKey) {
+      clearEvidence();
+      return;
+    }
+    document.querySelectorAll(".sentence.evidence-hi").forEach((el) => el.classList.remove("evidence-hi"));
+    if (!indices || !indices.length) {
+      clearEvidence();
+      return;
+    }
+    activeEvidenceKey = evKey || indices.join(",");
     let firstEl = null;
     indices.forEach((idx) => {
       const el = els.passageBody.querySelector(`.sentence[data-idx="${idx}"]`);
@@ -561,6 +649,7 @@
         if (!firstEl) firstEl = el;
       }
     });
+    syncEvidenceButtons();
     if (firstEl) {
       firstEl.scrollIntoView({ behavior: "smooth", block: "center" });
     }
@@ -635,10 +724,15 @@
       actions.appendChild(checkBtn);
 
       if (q.evidence_idx && q.evidence_idx.length) {
+        const evKey = `q_${setObj.id}_${q.q_num}`;
         const evBtn = document.createElement("button");
-        evBtn.className = "secondary-btn";
-        evBtn.textContent = "🔎 근거 문장 보기";
-        evBtn.addEventListener("click", () => highlightEvidence(q.evidence_idx));
+        evBtn.className = "secondary-btn ev-toggle-btn";
+        evBtn.dataset.evKey = evKey;
+        evBtn.dataset.evLabel = "🔎 근거 문장 보기";
+        const isAct = activeEvidenceKey === evKey;
+        evBtn.classList.toggle("ev-active", isAct);
+        evBtn.textContent = isAct ? "✕ 근거 해제" : "🔎 근거 문장 보기";
+        evBtn.addEventListener("click", () => highlightEvidence(q.evidence_idx, evKey));
         actions.appendChild(evBtn);
       }
 
@@ -686,10 +780,15 @@
       btnRow.appendChild(toggleBtn);
 
       if (item.evidence_idx && item.evidence_idx.length) {
+        const evKey = `qa_${setObj.id}_${i}`;
         const evBtn = document.createElement("button");
-        evBtn.className = "secondary-btn";
-        evBtn.textContent = "🔎 근거 문장";
-        evBtn.addEventListener("click", () => highlightEvidence(item.evidence_idx));
+        evBtn.className = "secondary-btn ev-toggle-btn";
+        evBtn.dataset.evKey = evKey;
+        evBtn.dataset.evLabel = "🔎 근거 문장";
+        const isAct = activeEvidenceKey === evKey;
+        evBtn.classList.toggle("ev-active", isAct);
+        evBtn.textContent = isAct ? "✕ 근거 해제" : "🔎 근거 문장";
+        evBtn.addEventListener("click", () => highlightEvidence(item.evidence_idx, evKey));
         btnRow.appendChild(evBtn);
       }
 
