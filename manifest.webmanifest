@@ -1,0 +1,32 @@
+{
+  "name": "성인 문해력 트레이너 (수능 독서 1996~2027)",
+  "short_name": "문해력 트레이너",
+  "description": "1996~2027학년도 수능 독서 기출 기반 성인 문해력 훈련 웹앱 (문단 요약 · 필사 핵심 · S펜 필기)",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f5f7fb",
+  "theme_color": "#2563eb",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

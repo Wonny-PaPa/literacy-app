@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>성인 문해력 트레이너 — 수능 독서 1996~2027</title>
+  <meta name="theme-color" content="#2563eb" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="문해력 트레이너" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-left">
+      <button id="btnSidebarToggle" class="icon-btn" title="목록 열기/닫기">☰</button>
+      <div class="brand">
+        <h1>성인 문해력 트레이너</h1>
+        <span id="headerStats" class="badge">로딩 중...</span>
+      </div>
+    </div>
+    <div class="header-right">
+      <div class="font-controls">
+        <button id="btnFontDown" class="tool-btn" title="글자 작게">가-</button>
+        <button id="btnFontUp" class="tool-btn" title="글자 크게">가+</button>
+      </div>
+      <button id="btnTheme" class="tool-btn" title="다크/라이트 전환">🌙</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <!-- 좌측 세트 목록 사이드바 -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-filters">
+        <input id="searchInput" type="search" placeholder="제목·키워드·출처 검색..." autocomplete="off" />
+        <div class="filter-row">
+          <select id="yearFilter"><option value="all">전체 연도</option></select>
+          <select id="domainFilter">
+            <option value="all">전체 영역</option>
+            <option value="인문">인문·철학·언어</option>
+            <option value="사회">사회·법·경제</option>
+            <option value="과학">과학·기술·수학</option>
+            <option value="예술">예술·디자인</option>
+            <option value="독서">독서 이론</option>
+          </select>
+        </div>
+        <div class="filter-row">
+          <select id="tierFilter">
+            <option value="all">전체 난이도</option>
+            <option value="1">Lv.1 입문</option>
+            <option value="2">Lv.2 표준</option>
+            <option value="3">Lv.3 고난도</option>
+          </select>
+          <select id="statusFilter">
+            <option value="all">전체 상태</option>
+            <option value="unsolved">미풀이</option>
+            <option value="solved">풀이 완료</option>
+            <option value="bookmark">북마크</option>
+          </select>
+        </div>
+        <div class="progress-summary" id="progressSummary"></div>
+      </div>
+      <div id="setList" class="set-list"></div>
+    </aside>
+
+    <!-- 메인 워크스페이스 (태블릿 좌우 분할) -->
+    <main class="workspace">
+      <!-- 왼쪽: 지문 + S-Pen 필기 캔버스 -->
+      <section class="pane passage-pane">
+        <div class="pane-toolbar">
+          <div class="passage-meta">
+            <span id="setDomain" class="tag"></span>
+            <span id="setTier" class="tag tier"></span>
+            <span id="setSource" class="source-text"></span>
+          </div>
+          <div class="pen-toolbar">
+            <button id="btnBookmark" class="tool-btn" title="북마크">☆</button>
+            <span class="divider"></span>
+            <button id="btnModeScroll" class="tool-btn active" data-tool="scroll" title="읽기/스크롤">👆 읽기</button>
+            <button id="btnModePen" class="tool-btn" data-tool="pen" title="펜 필기 (S펜)">✏️ 펜</button>
+            <button id="btnModeHi" class="tool-btn" data-tool="highlighter" title="형광펜">🖍️ 형광</button>
+            <button id="btnModeEraser" class="tool-btn" data-tool="eraser" title="지우개">🧽 지우개</button>
+            <input id="penColor" type="color" value="#e11d48" title="펜 색상" />
+            <button id="btnClearCanvas" class="tool-btn" title="필기 전체 지우기">🗑️</button>
+          </div>
+        </div>
+
+        <div class="study-assist-bar">
+          <div class="assist-left">
+            <button id="btnToggleAllSummaries" class="assist-btn" title="모든 문단의 한 줄 요약을 한 번에 펼치거나 접습니다">📝 문단 요약 전체</button>
+            <button id="btnToggleCoreCopy" class="assist-btn" title="필사할 핵심 문단(1~2개)과 정의·원리 문장을 표시합니다">✍️ 필사 핵심 표시</button>
+          </div>
+          <span id="coreCopyInfo" class="assist-info"></span>
+        </div>
+
+        <div id="passageScroll" class="passage-scroll">
+          <div id="passageStage" class="passage-stage">
+            <h2 id="setTitle" class="passage-title"></h2>
+            <div id="passageBody" class="passage-body"></div>
+            <canvas id="inkCanvas" class="ink-canvas"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <!-- 오른쪽: 문제 풀이 / Q&A 카드 / 지문 가이드 -->
+      <section class="pane study-pane">
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="questions">기출 문제 <span id="qCountBadge" class="mini-badge">0</span></button>
+          <button class="tab-btn" data-tab="qa">핵심 Q&amp;A <span id="qaCountBadge" class="mini-badge">0</span></button>
+          <button class="tab-btn" data-tab="guide">지문 가이드</button>
+        </div>
+
+        <div id="tabQuestions" class="tab-panel active"></div>
+        <div id="tabQa" class="tab-panel"></div>
+        <div id="tabGuide" class="tab-panel"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="data/sets.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
