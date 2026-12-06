@@ -6,8 +6,11 @@
   let filteredSets = [...SETS];
   let currentSet = null;
   let currentTool = "scroll";
+  let straightLineMode = false;
   let isDrawing = false;
+  let startPt = null;
   let lastPt = null;
+  let strokeBaseImage = null;
   let allSummariesOpen = false;
   let coreCopyVisible = false;
   let currentCoreInfo = { paraNums: [], sentIdxs: [], reasons: {} };
@@ -41,6 +44,7 @@
     passageScroll: document.getElementById("passageScroll"),
     inkCanvas: document.getElementById("inkCanvas"),
     penColor: document.getElementById("penColor"),
+    btnStraightLine: document.getElementById("btnStraightLine"),
     btnBookmark: document.getElementById("btnBookmark"),
     btnClearCanvas: document.getElementById("btnClearCanvas"),
     btnToggleAllSummaries: document.getElementById("btnToggleAllSummaries"),
@@ -405,6 +409,21 @@
         els.inkCanvas.classList.toggle("drawing", currentTool !== "scroll");
       });
     });
+
+    if (els.btnStraightLine) {
+      els.btnStraightLine.addEventListener("click", () => {
+        straightLineMode = !straightLineMode;
+        els.btnStraightLine.classList.toggle("active", straightLineMode);
+        // 읽기 모드에서 직선 버튼을 누르면 자동으로 형광펜 모드로 전환
+        if (straightLineMode && currentTool === "scroll") {
+          currentTool = "highlighter";
+          document.querySelectorAll("[data-tool]").forEach((b) => {
+            b.classList.toggle("active", b.dataset.tool === "highlighter");
+          });
+          els.inkCanvas.classList.add("drawing");
+        }
+      });
+    }
 
     els.btnClearCanvas.addEventListener("click", () => {
       if (!currentSet) return;
@@ -857,16 +876,16 @@
       };
     }
 
-    canvas.addEventListener("pointerdown", (e) => {
-      if (currentTool === "scroll") return;
-      isDrawing = true;
-      canvas.setPointerCapture(e.pointerId);
-      lastPt = getPt(e);
-    });
+    function snapStraightPoint(from, to) {
+      const dx = Math.abs(to.x - from.x);
+      const dy = Math.abs(to.y - from.y);
+      // 수평/수직에 가까우면 반듯하게 자동 보정 (밑줄·형광펜 칠하기 최적화)
+      if (dx > 12 && dy <= 18) return { x: to.x, y: from.y };
+      if (dy > 12 && dx <= 14) return { x: from.x, y: to.y };
+      return to;
+    }
 
-    canvas.addEventListener("pointermove", (e) => {
-      if (!isDrawing || currentTool === "scroll") return;
-      const pt = getPt(e);
+    function strokeSegment(from, to) {
       ctx.save();
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
@@ -876,7 +895,7 @@
       } else if (currentTool === "highlighter") {
         ctx.globalCompositeOperation = "source-over";
         ctx.strokeStyle = els.penColor.value;
-        ctx.globalAlpha = 0.25;
+        ctx.globalAlpha = 0.28;
         ctx.lineWidth = 16;
       } else {
         ctx.globalCompositeOperation = "source-over";
@@ -885,17 +904,48 @@
         ctx.lineWidth = 2.4;
       }
       ctx.beginPath();
-      ctx.moveTo(lastPt.x, lastPt.y);
-      ctx.lineTo(pt.x, pt.y);
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(to.x, to.y);
       ctx.stroke();
       ctx.restore();
+    }
+
+    canvas.addEventListener("pointerdown", (e) => {
+      if (currentTool === "scroll") return;
+      isDrawing = true;
+      canvas.setPointerCapture(e.pointerId);
+      const pt = getPt(e);
+      startPt = pt;
       lastPt = pt;
+      if ((straightLineMode || e.shiftKey) && (currentTool === "pen" || currentTool === "highlighter")) {
+        strokeBaseImage = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      } else {
+        strokeBaseImage = null;
+      }
+    });
+
+    canvas.addEventListener("pointermove", (e) => {
+      if (!isDrawing || currentTool === "scroll") return;
+      const pt = getPt(e);
+      const useStraight = (straightLineMode || e.shiftKey) && (currentTool === "pen" || currentTool === "highlighter");
+
+      if (useStraight && strokeBaseImage && startPt) {
+        ctx.putImageData(strokeBaseImage, 0, 0);
+        const endPt = snapStraightPoint(startPt, pt);
+        strokeSegment(startPt, endPt);
+        lastPt = endPt;
+      } else {
+        strokeSegment(lastPt, pt);
+        lastPt = pt;
+      }
     });
 
     const endDraw = () => {
       if (!isDrawing) return;
       isDrawing = false;
+      startPt = null;
       lastPt = null;
+      strokeBaseImage = null;
       if (currentSet) {
         state.drawings[currentSet.id] = canvas.toDataURL();
         saveState();
