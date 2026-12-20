@@ -3,27 +3,28 @@
   const STORAGE_KEY = "literacy_app_state_v1";
 
   const state = loadState();
+  if (!state.drawings || typeof state.drawings !== "object") state.drawings = {};
+  if (!state.strokes || typeof state.strokes !== "object") state.strokes = {};
   let filteredSets = [...SETS];
   let currentSet = null;
   let currentTool = "scroll";
-  let straightLineMode = false;
   let isDrawing = false;
-  let startPt = null;
   let lastPt = null;
-  let strokeBaseImage = null;
+  let currentStroke = null;
+  let strokeLayout = null;
+  let strokeScrollTop = 0;
+  let lastAnchorClient = null;
+  let resizeRaf = null;
+  const legacyImageCache = {};
+  const legacyMapCache = {};
+  const measureRange = document.createRange();
   let allSummariesOpen = false;
   let coreCopyVisible = false;
   let currentCoreInfo = { paraNums: [], sentIdxs: [], reasons: {} };
-  let activeEvidenceKey = null;
 
   const els = {
     sidebar: document.getElementById("sidebar"),
-    sidebarBackdrop: document.getElementById("sidebarBackdrop"),
-    workspace: document.querySelector(".workspace"),
     btnSidebarToggle: document.getElementById("btnSidebarToggle"),
-    btnSidebarClose: document.getElementById("btnSidebarClose"),
-    btnFilterCollapse: document.getElementById("btnFilterCollapse"),
-    filterControls: document.getElementById("filterControls"),
     headerStats: document.getElementById("headerStats"),
     btnFontDown: document.getElementById("btnFontDown"),
     btnFontUp: document.getElementById("btnFontUp"),
@@ -44,12 +45,10 @@
     passageScroll: document.getElementById("passageScroll"),
     inkCanvas: document.getElementById("inkCanvas"),
     penColor: document.getElementById("penColor"),
-    btnStraightLine: document.getElementById("btnStraightLine"),
     btnBookmark: document.getElementById("btnBookmark"),
     btnClearCanvas: document.getElementById("btnClearCanvas"),
     btnToggleAllSummaries: document.getElementById("btnToggleAllSummaries"),
     btnToggleCoreCopy: document.getElementById("btnToggleCoreCopy"),
-    btnClearEvidence: document.getElementById("btnClearEvidence"),
     coreCopyInfo: document.getElementById("coreCopyInfo"),
     qCountBadge: document.getElementById("qCountBadge"),
     qaCountBadge: document.getElementById("qaCountBadge"),
@@ -68,6 +67,7 @@
       checked: {},
       bookmarks: {},
       drawings: {},
+      strokes: {},
       fontSize: 17,
       dark: false,
       lastSetId: null,
@@ -269,10 +269,6 @@
       els.yearFilter.appendChild(opt);
     });
 
-    // 태블릿/모바일(1080px 이하)에서는 사이드바를 기본 닫힘 상태로 시작
-    if (window.innerWidth <= 1080) {
-      els.sidebar.classList.add("collapsed");
-    }
     bindEvents();
     applyFilters();
 
@@ -281,50 +277,9 @@
   }
 
   function bindEvents() {
-    function syncBackdrop() {
-      const isOpen = !els.sidebar.classList.contains("collapsed");
-      const show = isOpen && window.innerWidth <= 1080;
-      if (els.sidebarBackdrop) els.sidebarBackdrop.classList.toggle("show", show);
-    }
-
     els.btnSidebarToggle.addEventListener("click", () => {
       els.sidebar.classList.toggle("collapsed");
-      syncBackdrop();
-      setTimeout(() => resizeCanvas(), 240);
-    });
-
-    if (els.sidebarBackdrop) {
-      els.sidebarBackdrop.addEventListener("click", () => {
-        els.sidebar.classList.add("collapsed");
-        syncBackdrop();
-      });
-    }
-
-    if (els.btnSidebarClose) {
-      els.btnSidebarClose.addEventListener("click", () => {
-        els.sidebar.classList.add("collapsed");
-        syncBackdrop();
-        setTimeout(() => resizeCanvas(), 240);
-      });
-    }
-
-    if (els.btnFilterCollapse && els.filterControls) {
-      els.btnFilterCollapse.addEventListener("click", () => {
-        const isCollapsed = els.filterControls.classList.toggle("collapsed");
-        els.btnFilterCollapse.textContent = isCollapsed ? "필터 펼치기 ▼" : "필터 접기 ▲";
-      });
-    }
-
-    document.querySelectorAll("[data-view]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const mode = btn.dataset.view;
-        document.querySelectorAll("[data-view]").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        els.workspace.classList.remove("view-passage", "view-study");
-        if (mode === "passage") els.workspace.classList.add("view-passage");
-        if (mode === "study") els.workspace.classList.add("view-study");
-        setTimeout(() => resizeCanvas(), 120);
-      });
+      setTimeout(() => resizeCanvas(), 220);
     });
 
     els.btnFontDown.addEventListener("click", () => {
@@ -396,11 +351,6 @@
       requestAnimationFrame(() => resizeCanvas());
     });
 
-    // 근거 문장 하이라이트 해제 버튼
-    if (els.btnClearEvidence) {
-      els.btnClearEvidence.addEventListener("click", () => clearEvidence());
-    }
-
     document.querySelectorAll("[data-tool]").forEach((btn) => {
       btn.addEventListener("click", () => {
         currentTool = btn.dataset.tool;
@@ -410,31 +360,25 @@
       });
     });
 
-    if (els.btnStraightLine) {
-      els.btnStraightLine.addEventListener("click", () => {
-        straightLineMode = !straightLineMode;
-        els.btnStraightLine.classList.toggle("active", straightLineMode);
-        // 읽기 모드에서 직선 버튼을 누르면 자동으로 형광펜 모드로 전환
-        if (straightLineMode && currentTool === "scroll") {
-          currentTool = "highlighter";
-          document.querySelectorAll("[data-tool]").forEach((b) => {
-            b.classList.toggle("active", b.dataset.tool === "highlighter");
-          });
-          els.inkCanvas.classList.add("drawing");
-        }
-      });
-    }
-
     els.btnClearCanvas.addEventListener("click", () => {
       if (!currentSet) return;
       const ctx = els.inkCanvas.getContext("2d");
       ctx.clearRect(0, 0, els.inkCanvas.width, els.inkCanvas.height);
       delete state.drawings[currentSet.id];
+      delete state.strokes[currentSet.id];
+      delete legacyImageCache[currentSet.id];
+      delete legacyMapCache[currentSet.id];
       saveState();
     });
 
     setupCanvasDrawing();
-    window.addEventListener("resize", () => resizeCanvas());
+    window.addEventListener("resize", () => {
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = null;
+        resizeCanvas();
+      });
+    });
   }
 
   function applyCoreCopyHighlight(show) {
@@ -536,8 +480,6 @@
 
     allSummariesOpen = false;
     coreCopyVisible = false;
-    activeEvidenceKey = null;
-    if (els.btnClearEvidence) els.btnClearEvidence.classList.add("hidden");
     els.btnToggleAllSummaries.classList.remove("active");
     els.btnToggleAllSummaries.textContent = "📝 문단 요약 전체";
     els.btnToggleCoreCopy.classList.remove("core-active");
@@ -557,12 +499,8 @@
     renderGuide(found);
     renderSetList();
 
-    if (window.innerWidth <= 1080) {
-      els.sidebar.classList.add("collapsed");
-      if (els.sidebarBackdrop) els.sidebarBackdrop.classList.remove("show");
-    }
     els.passageScroll.scrollTop = 0;
-    requestAnimationFrame(() => resizeCanvas(true));
+    requestAnimationFrame(() => resizeCanvas());
   }
 
   function updateBookmarkBtn() {
@@ -632,34 +570,9 @@
     });
   }
 
-  function syncEvidenceButtons() {
-    document.querySelectorAll(".ev-toggle-btn").forEach((btn) => {
-      const isAct = activeEvidenceKey && btn.dataset.evKey === activeEvidenceKey;
-      btn.classList.toggle("ev-active", !!isAct);
-      btn.textContent = isAct ? "✕ 근거 해제" : (btn.dataset.evLabel || "🔎 근거 문장");
-    });
-    if (els.btnClearEvidence) {
-      els.btnClearEvidence.classList.toggle("hidden", !activeEvidenceKey);
-    }
-  }
-
-  function clearEvidence() {
-    activeEvidenceKey = null;
+  function highlightEvidence(indices) {
     document.querySelectorAll(".sentence.evidence-hi").forEach((el) => el.classList.remove("evidence-hi"));
-    syncEvidenceButtons();
-  }
-
-  function highlightEvidence(indices, evKey = null) {
-    if (evKey && activeEvidenceKey === evKey) {
-      clearEvidence();
-      return;
-    }
-    document.querySelectorAll(".sentence.evidence-hi").forEach((el) => el.classList.remove("evidence-hi"));
-    if (!indices || !indices.length) {
-      clearEvidence();
-      return;
-    }
-    activeEvidenceKey = evKey || indices.join(",");
+    if (!indices || !indices.length) return;
     let firstEl = null;
     indices.forEach((idx) => {
       const el = els.passageBody.querySelector(`.sentence[data-idx="${idx}"]`);
@@ -668,7 +581,6 @@
         if (!firstEl) firstEl = el;
       }
     });
-    syncEvidenceButtons();
     if (firstEl) {
       firstEl.scrollIntoView({ behavior: "smooth", block: "center" });
     }
@@ -743,15 +655,10 @@
       actions.appendChild(checkBtn);
 
       if (q.evidence_idx && q.evidence_idx.length) {
-        const evKey = `q_${setObj.id}_${q.q_num}`;
         const evBtn = document.createElement("button");
-        evBtn.className = "secondary-btn ev-toggle-btn";
-        evBtn.dataset.evKey = evKey;
-        evBtn.dataset.evLabel = "🔎 근거 문장 보기";
-        const isAct = activeEvidenceKey === evKey;
-        evBtn.classList.toggle("ev-active", isAct);
-        evBtn.textContent = isAct ? "✕ 근거 해제" : "🔎 근거 문장 보기";
-        evBtn.addEventListener("click", () => highlightEvidence(q.evidence_idx, evKey));
+        evBtn.className = "secondary-btn";
+        evBtn.textContent = "🔎 근거 문장 보기";
+        evBtn.addEventListener("click", () => highlightEvidence(q.evidence_idx));
         actions.appendChild(evBtn);
       }
 
@@ -799,15 +706,10 @@
       btnRow.appendChild(toggleBtn);
 
       if (item.evidence_idx && item.evidence_idx.length) {
-        const evKey = `qa_${setObj.id}_${i}`;
         const evBtn = document.createElement("button");
-        evBtn.className = "secondary-btn ev-toggle-btn";
-        evBtn.dataset.evKey = evKey;
-        evBtn.dataset.evLabel = "🔎 근거 문장";
-        const isAct = activeEvidenceKey === evKey;
-        evBtn.classList.toggle("ev-active", isAct);
-        evBtn.textContent = isAct ? "✕ 근거 해제" : "🔎 근거 문장";
-        evBtn.addEventListener("click", () => highlightEvidence(item.evidence_idx, evKey));
+        evBtn.className = "secondary-btn";
+        evBtn.textContent = "🔎 근거 문장";
+        evBtn.addEventListener("click", () => highlightEvidence(item.evidence_idx));
         btnRow.appendChild(evBtn);
       }
 
@@ -841,7 +743,7 @@
     `;
   }
 
-  function resizeCanvas(restore = false) {
+  function resizeCanvas() {
     const stage = els.passageStage;
     const canvas = els.inkCanvas;
     if (!stage || !canvas) return;
@@ -849,19 +751,369 @@
     const h = stage.scrollHeight;
     if (!w || !h) return;
 
-    const prevData = !restore ? canvas.toDataURL() : null;
-    canvas.width = w;
-    canvas.height = h;
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
+    redrawCanvas();
+  }
 
-    const src = restore && currentSet ? state.drawings[currentSet.id] : prevData;
-    if (src) {
-      const img = new Image();
-      img.onload = () => {
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0);
-      };
-      img.src = src;
+  function round1(n) {
+    return Math.round(n * 10) / 10;
+  }
+
+  function getCharRect(textNode, c) {
+    const len = textNode.length;
+    if (!len) return null;
+    const idx = Math.max(0, Math.min(c, len - 1));
+    measureRange.setStart(textNode, idx);
+    measureRange.setEnd(textNode, Math.min(idx + 1, len));
+    let rect = measureRange.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0 && idx > 0) {
+      measureRange.setStart(textNode, idx - 1);
+      measureRange.setEnd(textNode, idx);
+      rect = measureRange.getBoundingClientRect();
     }
+    return rect;
+  }
+
+  function rectDistance(rect, x, y) {
+    const dx = x < rect.left ? rect.left - x : x > rect.right ? x - rect.right : 0;
+    const dy = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0;
+    return Math.hypot(dx, dy);
+  }
+
+  // 필기 좌표를 "문장의 특정 글자"에 고정하기 위한 레이아웃 스냅샷
+  function buildStrokeLayout() {
+    const sentences = [];
+    els.passageBody.querySelectorAll(".sentence").forEach((span) => {
+      const rects = Array.from(span.getClientRects());
+      if (!rects.length || !span.firstChild) return;
+      sentences.push({ idx: span.dataset.idx, textNode: span.firstChild, rects });
+    });
+    const blocks = [];
+    els.passageBody.querySelectorAll(".para-block").forEach((block) => {
+      blocks.push({ key: "p" + block.dataset.para, el: block, rect: block.getBoundingClientRect() });
+    });
+    let title = null;
+    if (els.setTitle) {
+      const r = els.setTitle.getBoundingClientRect();
+      if (r.width || r.height) title = { key: "t", el: els.setTitle, rect: r };
+    }
+    return { sentences, blocks, title };
+  }
+
+  function findCharAnchor(sentence, lineRect, clientX, clientY) {
+    const textNode = sentence.textNode;
+    if (!textNode || !textNode.length) return null;
+    const len = textNode.length;
+    const lineTop = lineRect.top;
+
+    // 해당 줄의 첫 글자 찾기
+    let lo = 0;
+    let hi = len - 1;
+    let first = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const r = getCharRect(textNode, mid);
+      if (!r) break;
+      if (r.top < lineTop - 3) lo = mid + 1;
+      else {
+        first = mid;
+        hi = mid - 1;
+      }
+    }
+    if (first < 0) first = 0;
+
+    // 해당 줄의 마지막 글자 찾기
+    lo = first;
+    hi = len - 1;
+    let last = first;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const r = getCharRect(textNode, mid);
+      if (!r) break;
+      if (Math.abs(r.top - lineTop) <= 3) {
+        last = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+
+    // 클릭 x좌표에서 가장 가까운 글자 찾기
+    let best = first;
+    let bestDist = Infinity;
+    lo = first;
+    hi = last;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const r = getCharRect(textNode, mid);
+      if (!r) break;
+      const d = clientX < r.left ? r.left - clientX : clientX > r.right ? clientX - r.right : 0;
+      if (d < bestDist) {
+        bestDist = d;
+        best = mid;
+      }
+      if (d === 0) break;
+      if (clientX < r.left) hi = mid - 1;
+      else lo = mid + 1;
+    }
+
+    const r = getCharRect(textNode, best);
+    if (!r) return null;
+    return { i: sentence.idx, c: best, x: round1(clientX - r.left), y: round1(clientY - r.top) };
+  }
+
+  function findAnchor(clientX, clientY, layout) {
+    if (!layout) return { b: "t", x: round1(clientX), y: round1(clientY) };
+
+    let bestSent = null;
+    let bestLineRect = null;
+    let bestDist = Infinity;
+    layout.sentences.forEach((s) => {
+      s.rects.forEach((r) => {
+        const d = rectDistance(r, clientX, clientY);
+        if (d < bestDist) {
+          bestDist = d;
+          bestSent = s;
+          bestLineRect = r;
+        }
+      });
+    });
+
+    let bestBlock = null;
+    let bestBlockDist = Infinity;
+    const blockCandidates = layout.title ? [layout.title, ...layout.blocks] : layout.blocks;
+    blockCandidates.forEach((b) => {
+      const d = rectDistance(b.rect, clientX, clientY);
+      if (d < bestBlockDist) {
+        bestBlockDist = d;
+        bestBlock = b;
+      }
+    });
+
+    // 글자 위(또는 바로 근처)면 글자 앵커, 여백이면 문단/제목 앵커
+    if (bestSent && (bestDist <= 14 || bestDist <= bestBlockDist)) {
+      const a = findCharAnchor(bestSent, bestLineRect, clientX, clientY);
+      if (a) return a;
+    }
+    if (bestBlock) {
+      return { b: bestBlock.key, x: round1(clientX - bestBlock.rect.left), y: round1(clientY - bestBlock.rect.top) };
+    }
+    return { b: "t", x: round1(clientX), y: round1(clientY) };
+  }
+
+  function resolveAnchor(anchor, info) {
+    if (anchor.i !== undefined) {
+      const span = info.sentenceMap.get(String(anchor.i));
+      if (span && span.firstChild) {
+        const key = anchor.i + "|" + anchor.c;
+        let r = info.charCache.get(key);
+        if (r === undefined) {
+          r = getCharRect(span.firstChild, anchor.c);
+          info.charCache.set(key, r);
+        }
+        if (r) {
+          return {
+            x: ((r.left - info.canvasRect.left) + anchor.x) * info.sx,
+            y: ((r.top - info.canvasRect.top) + anchor.y) * info.sy,
+          };
+        }
+      }
+      return { x: anchor.x * info.sx, y: anchor.y * info.sy };
+    }
+    const el = anchor.b === "t" ? els.setTitle : info.blockMap.get(anchor.b);
+    if (el) {
+      const r = el.getBoundingClientRect();
+      return {
+        x: ((r.left - info.canvasRect.left) + anchor.x) * info.sx,
+        y: ((r.top - info.canvasRect.top) + anchor.y) * info.sy,
+      };
+    }
+    return { x: anchor.x * info.sx, y: anchor.y * info.sy };
+  }
+
+  function getLegacyImage(setId, dataUrl) {
+    let img = legacyImageCache[setId];
+    if (img && img.dataset.src === dataUrl) return img;
+    img = new Image();
+    img.dataset.src = dataUrl;
+    img.onload = () => {
+      if (currentSet && currentSet.id === setId && state.drawings && state.drawings[setId] === dataUrl) {
+        redrawCanvas();
+      }
+    };
+    img.src = dataUrl;
+    legacyImageCache[setId] = img;
+    return img;
+  }
+
+  // 이전 버전(비트맵) 필기를 본문 줄에 묶어 두기 위한 행(row) 매핑.
+  // 저장된 이미지는 픽셀 좌표만 있으므로, 기준 레이아웃에서 각 행이 속한
+  // 문장을 찾아 두고, 레이아웃이 바뀌면 그 문장의 이동량만큼 행을 옮겨 그린다.
+  function buildLegacyMap(setId, img) {
+    const cached = legacyMapCache[setId];
+    if (cached && cached.src === img.dataset.src) return cached;
+
+    const off = document.createElement("canvas");
+    off.width = img.naturalWidth;
+    off.height = img.naturalHeight;
+    const octx = off.getContext("2d", { willReadFrequently: true });
+    octx.drawImage(img, 0, 0);
+    let data;
+    try {
+      data = octx.getImageData(0, 0, off.width, off.height).data;
+    } catch (_) {
+      return null;
+    }
+
+    // 기준 레이아웃은 '필사 핵심 표시'를 끈 기본 상태로 측정한다.
+    const coreBlocks = Array.from(els.passageBody.querySelectorAll(".para-block.core-copy"));
+    coreBlocks.forEach((b) => b.classList.remove("core-copy"));
+    const layout = buildStrokeLayout();
+    coreBlocks.forEach((b) => b.classList.add("core-copy"));
+
+    const canvas = els.inkCanvas;
+    const canvasRect = canvas.getBoundingClientRect();
+    const sy = canvasRect.height ? canvas.height / canvasRect.height : 1;
+    const sentTops = new Map();
+    layout.sentences.forEach((s) => sentTops.set(s.idx, s.rects[0].top));
+
+    const bands = [];
+    let current = null;
+    for (let y = 0; y < off.height; y++) {
+      let hasContent = false;
+      const rowOffset = y * off.width * 4;
+      for (let x = 0; x < off.width; x++) {
+        if (data[rowOffset + x * 4 + 3] > 4) {
+          hasContent = true;
+          break;
+        }
+      }
+      if (!hasContent) {
+        current = null;
+        continue;
+      }
+
+      const clientY = canvasRect.top + y / sy;
+      let bestIdx = null;
+      let bestDist = Infinity;
+      layout.sentences.forEach((s) => {
+        s.rects.forEach((r) => {
+          const d = clientY < r.top ? r.top - clientY : clientY > r.bottom ? clientY - r.bottom : 0;
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = s.idx;
+          }
+        });
+      });
+
+      if (bestIdx && bestDist <= 40) {
+        if (!current || current.i !== bestIdx) {
+          current = { i: bestIdx, sy: y, sh: 1, offset: clientY - sentTops.get(bestIdx) };
+          bands.push(current);
+        } else {
+          current.sh = y - current.sy + 1;
+        }
+      } else {
+        current = null;
+      }
+    }
+
+    const map = { src: img.dataset.src, bands, width: off.width, height: off.height };
+    legacyMapCache[setId] = map;
+    return map;
+  }
+
+  function drawLegacyBitmap(ctx, setId, img) {
+    const map = buildLegacyMap(setId, img);
+    if (!map || !map.bands.length) {
+      ctx.drawImage(img, 0, 0);
+      return;
+    }
+    const canvas = els.inkCanvas;
+    const canvasRect = canvas.getBoundingClientRect();
+    const sy = canvasRect.height ? canvas.height / canvasRect.height : 1;
+    const sentenceMap = new Map();
+    els.passageBody.querySelectorAll(".sentence").forEach((span) => {
+      sentenceMap.set(String(span.dataset.idx), span);
+    });
+
+    map.bands.forEach((band) => {
+      const span = sentenceMap.get(String(band.i));
+      const rects = span ? span.getClientRects() : null;
+      let destY;
+      if (rects && rects.length) {
+        destY = (rects[0].top - canvasRect.top) * sy + band.offset * sy;
+      } else {
+        destY = band.sy;
+      }
+      ctx.drawImage(img, 0, band.sy, map.width, band.sh, 0, destY, canvas.width, band.sh);
+    });
+  }
+
+  function redrawCanvas() {
+    const canvas = els.inkCanvas;
+    const ctx = canvas.getContext("2d");
+    const canvasRect = canvas.getBoundingClientRect();
+    const sx = canvasRect.width ? canvas.width / canvasRect.width : 1;
+    const sy = canvasRect.height ? canvas.height / canvasRect.height : 1;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (!currentSet) return;
+
+    // 이전 버전에서 저장된 비트맵 필기(있는 경우)를 먼저 그림
+    const legacy = state.drawings[currentSet.id];
+    if (legacy) {
+      const img = getLegacyImage(currentSet.id, legacy);
+      if (img.complete && img.naturalWidth) drawLegacyBitmap(ctx, currentSet.id, img);
+    }
+
+    const strokes = state.strokes[currentSet.id] || [];
+    if (!strokes.length) return;
+
+    const sentenceMap = new Map();
+    els.passageBody.querySelectorAll(".sentence").forEach((span) => {
+      sentenceMap.set(String(span.dataset.idx), span);
+    });
+    const blockMap = new Map();
+    els.passageBody.querySelectorAll(".para-block").forEach((block) => {
+      blockMap.set("p" + block.dataset.para, block);
+    });
+    const info = { canvasRect, sx, sy, sentenceMap, blockMap, charCache: new Map() };
+
+    strokes.forEach((stroke) => {
+      if (!stroke.points || stroke.points.length < 2) return;
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      if (stroke.tool === "eraser") {
+        ctx.globalCompositeOperation = "destination-out";
+        ctx.lineWidth = 20;
+      } else if (stroke.tool === "highlighter") {
+        ctx.globalCompositeOperation = "source-over";
+        ctx.strokeStyle = stroke.color || "#e11d48";
+        ctx.globalAlpha = 0.25;
+        ctx.lineWidth = 16;
+      } else {
+        ctx.globalCompositeOperation = "source-over";
+        ctx.strokeStyle = stroke.color || "#e11d48";
+        ctx.globalAlpha = 1.0;
+        ctx.lineWidth = 2.4;
+      }
+      ctx.beginPath();
+      let started = false;
+      stroke.points.forEach((anchor) => {
+        const p = resolveAnchor(anchor, info);
+        if (!started) {
+          ctx.moveTo(p.x, p.y);
+          started = true;
+        } else {
+          ctx.lineTo(p.x, p.y);
+        }
+      });
+      ctx.stroke();
+      ctx.restore();
+    });
   }
 
   function setupCanvasDrawing() {
@@ -876,80 +1128,87 @@
       };
     }
 
-    function snapStraightPoint(from, to) {
-      const dx = Math.abs(to.x - from.x);
-      const dy = Math.abs(to.y - from.y);
-      // 수평/수직에 가까우면 반듯하게 자동 보정 (밑줄·형광펜 칠하기 최적화)
-      if (dx > 12 && dy <= 18) return { x: to.x, y: from.y };
-      if (dy > 12 && dx <= 14) return { x: from.x, y: to.y };
-      return to;
-    }
-
-    function strokeSegment(from, to) {
-      ctx.save();
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
+    function styleStroke(c) {
+      c.lineCap = "round";
+      c.lineJoin = "round";
       if (currentTool === "eraser") {
-        ctx.globalCompositeOperation = "destination-out";
-        ctx.lineWidth = 20;
+        c.globalCompositeOperation = "destination-out";
+        c.lineWidth = 20;
       } else if (currentTool === "highlighter") {
-        ctx.globalCompositeOperation = "source-over";
-        ctx.strokeStyle = els.penColor.value;
-        ctx.globalAlpha = 0.28;
-        ctx.lineWidth = 16;
+        c.globalCompositeOperation = "source-over";
+        c.strokeStyle = els.penColor.value;
+        c.globalAlpha = 0.25;
+        c.lineWidth = 16;
       } else {
-        ctx.globalCompositeOperation = "source-over";
-        ctx.strokeStyle = els.penColor.value;
-        ctx.globalAlpha = 1.0;
-        ctx.lineWidth = 2.4;
+        c.globalCompositeOperation = "source-over";
+        c.strokeStyle = els.penColor.value;
+        c.globalAlpha = 1.0;
+        c.lineWidth = 2.4;
       }
-      ctx.beginPath();
-      ctx.moveTo(from.x, from.y);
-      ctx.lineTo(to.x, to.y);
-      ctx.stroke();
-      ctx.restore();
     }
 
     canvas.addEventListener("pointerdown", (e) => {
       if (currentTool === "scroll") return;
       isDrawing = true;
       canvas.setPointerCapture(e.pointerId);
-      const pt = getPt(e);
-      startPt = pt;
-      lastPt = pt;
-      if ((straightLineMode || e.shiftKey) && (currentTool === "pen" || currentTool === "highlighter")) {
-        strokeBaseImage = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      } else {
-        strokeBaseImage = null;
-      }
+      lastPt = getPt(e);
+      strokeLayout = buildStrokeLayout();
+      strokeScrollTop = els.passageScroll.scrollTop;
+      lastAnchorClient = { x: e.clientX, y: e.clientY };
+      currentStroke = {
+        tool: currentTool,
+        color: els.penColor.value,
+        points: [findAnchor(e.clientX, e.clientY, strokeLayout)],
+      };
     });
 
     canvas.addEventListener("pointermove", (e) => {
       if (!isDrawing || currentTool === "scroll") return;
       const pt = getPt(e);
-      const useStraight = (straightLineMode || e.shiftKey) && (currentTool === "pen" || currentTool === "highlighter");
+      ctx.save();
+      styleStroke(ctx);
+      ctx.beginPath();
+      ctx.moveTo(lastPt.x, lastPt.y);
+      ctx.lineTo(pt.x, pt.y);
+      ctx.stroke();
+      ctx.restore();
+      lastPt = pt;
 
-      if (useStraight && strokeBaseImage && startPt) {
-        ctx.putImageData(strokeBaseImage, 0, 0);
-        const endPt = snapStraightPoint(startPt, pt);
-        strokeSegment(startPt, endPt);
-        lastPt = endPt;
-      } else {
-        strokeSegment(lastPt, pt);
-        lastPt = pt;
+      if (currentStroke) {
+        if (els.passageScroll.scrollTop !== strokeScrollTop) {
+          strokeLayout = buildStrokeLayout();
+          strokeScrollTop = els.passageScroll.scrollTop;
+        }
+        const dx = e.clientX - lastAnchorClient.x;
+        const dy = e.clientY - lastAnchorClient.y;
+        if (dx * dx + dy * dy >= 4) {
+          currentStroke.points.push(findAnchor(e.clientX, e.clientY, strokeLayout));
+          lastAnchorClient = { x: e.clientX, y: e.clientY };
+        }
       }
     });
 
-    const endDraw = () => {
+    const endDraw = (e) => {
       if (!isDrawing) return;
       isDrawing = false;
-      startPt = null;
       lastPt = null;
-      strokeBaseImage = null;
-      if (currentSet) {
-        state.drawings[currentSet.id] = canvas.toDataURL();
-        saveState();
+      if (currentStroke) {
+        if (e && typeof e.clientX === "number" && lastAnchorClient) {
+          const dx = e.clientX - lastAnchorClient.x;
+          const dy = e.clientY - lastAnchorClient.y;
+          if (dx * dx + dy * dy >= 1) {
+            currentStroke.points.push(findAnchor(e.clientX, e.clientY, strokeLayout));
+          }
+        }
+        if (currentStroke.points.length >= 2 && currentSet) {
+          if (!state.strokes[currentSet.id]) state.strokes[currentSet.id] = [];
+          state.strokes[currentSet.id].push(currentStroke);
+          saveState();
+        }
       }
+      currentStroke = null;
+      strokeLayout = null;
+      lastAnchorClient = null;
     };
 
     canvas.addEventListener("pointerup", endDraw);
