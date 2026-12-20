@@ -5,9 +5,12 @@
   const state = loadState();
   if (!state.drawings || typeof state.drawings !== "object") state.drawings = {};
   if (!state.strokes || typeof state.strokes !== "object") state.strokes = {};
+  if (!state.viewMode) state.viewMode = "split";
   let filteredSets = [...SETS];
   let currentSet = null;
   let currentTool = "scroll";
+  let straightLineMode = false;
+  let shiftDown = false;
   let isDrawing = false;
   let lastPt = null;
   let currentStroke = null;
@@ -16,6 +19,7 @@
   let lastAnchorClient = null;
   let resizeRaf = null;
   const legacyImageCache = {};
+  const legacyMapCache = {};
   const measureRange = document.createRange();
   let allSummariesOpen = false;
   let coreCopyVisible = false;
@@ -23,7 +27,17 @@
 
   const els = {
     sidebar: document.getElementById("sidebar"),
+    sidebarBackdrop: document.getElementById("sidebarBackdrop"),
+    workspace: document.querySelector(".workspace"),
     btnSidebarToggle: document.getElementById("btnSidebarToggle"),
+    btnSidebarClose: document.getElementById("btnSidebarClose"),
+    btnFilterCollapse: document.getElementById("btnFilterCollapse"),
+    filterControls: document.getElementById("filterControls"),
+    btnViewSplit: document.getElementById("btnViewSplit"),
+    btnViewPassage: document.getElementById("btnViewPassage"),
+    btnViewStudy: document.getElementById("btnViewStudy"),
+    btnStraightLine: document.getElementById("btnStraightLine"),
+    btnClearEvidence: document.getElementById("btnClearEvidence"),
     headerStats: document.getElementById("headerStats"),
     btnFontDown: document.getElementById("btnFontDown"),
     btnFontUp: document.getElementById("btnFontUp"),
@@ -70,6 +84,7 @@
       fontSize: 17,
       dark: false,
       lastSetId: null,
+      viewMode: "split",
     };
   }
 
@@ -253,6 +268,43 @@
     return { paraNums, sentIdxs, reasons };
   }
 
+  function isMobileDrawer() {
+    return window.matchMedia("(max-width: 1080px)").matches;
+  }
+
+  function syncSidebarBackdrop() {
+    if (!els.sidebarBackdrop || !els.sidebar) return;
+    const open = !els.sidebar.classList.contains("collapsed");
+    els.sidebarBackdrop.classList.toggle("show", isMobileDrawer() && open);
+  }
+
+  function setSidebarCollapsed(collapsed) {
+    if (!els.sidebar) return;
+    els.sidebar.classList.toggle("collapsed", collapsed);
+    syncSidebarBackdrop();
+    setTimeout(() => resizeCanvas(), 230);
+  }
+
+  function applyViewMode(mode) {
+    if (mode !== "passage" && mode !== "study") mode = "split";
+    state.viewMode = mode;
+    if (els.workspace) {
+      els.workspace.classList.toggle("view-passage", mode === "passage");
+      els.workspace.classList.toggle("view-study", mode === "study");
+    }
+    document.querySelectorAll(".view-controls [data-view]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.view === mode);
+    });
+    saveState();
+    requestAnimationFrame(() => resizeCanvas());
+  }
+
+  function clearEvidenceHighlight() {
+    document.querySelectorAll(".sentence.evidence-hi").forEach((el) => el.classList.remove("evidence-hi"));
+    document.querySelectorAll(".secondary-btn.ev-active").forEach((btn) => btn.classList.remove("ev-active"));
+    if (els.btnClearEvidence) els.btnClearEvidence.classList.add("hidden");
+  }
+
   function init() {
     if (state.dark) document.body.classList.add("dark");
     document.documentElement.style.setProperty("--passage-font", `${state.fontSize || 17}px`);
@@ -269,6 +321,8 @@
     });
 
     bindEvents();
+    applyViewMode(state.viewMode);
+    syncSidebarBackdrop();
     applyFilters();
 
     const initial = SETS.find((s) => s.id === state.lastSetId) || SETS[0];
@@ -277,9 +331,41 @@
 
   function bindEvents() {
     els.btnSidebarToggle.addEventListener("click", () => {
-      els.sidebar.classList.toggle("collapsed");
-      setTimeout(() => resizeCanvas(), 220);
+      const willCollapse = !els.sidebar.classList.contains("collapsed");
+      setSidebarCollapsed(willCollapse);
     });
+
+    if (els.btnSidebarClose) {
+      els.btnSidebarClose.addEventListener("click", () => setSidebarCollapsed(true));
+    }
+
+    if (els.sidebarBackdrop) {
+      els.sidebarBackdrop.addEventListener("click", () => setSidebarCollapsed(true));
+    }
+
+    if (els.btnFilterCollapse && els.filterControls) {
+      els.btnFilterCollapse.addEventListener("click", () => {
+        const collapsed = els.filterControls.classList.toggle("collapsed");
+        els.btnFilterCollapse.textContent = collapsed ? "필터 펼치기 ▼" : "필터 접기 ▲";
+        els.btnFilterCollapse.setAttribute("aria-expanded", String(!collapsed));
+      });
+      els.btnFilterCollapse.setAttribute("aria-expanded", "true");
+    }
+
+    document.querySelectorAll(".view-controls [data-view]").forEach((btn) => {
+      btn.addEventListener("click", () => applyViewMode(btn.dataset.view));
+    });
+
+    if (els.btnStraightLine) {
+      els.btnStraightLine.addEventListener("click", () => {
+        straightLineMode = !straightLineMode;
+        els.btnStraightLine.classList.toggle("active", straightLineMode);
+      });
+    }
+
+    if (els.btnClearEvidence) {
+      els.btnClearEvidence.addEventListener("click", clearEvidenceHighlight);
+    }
 
     els.btnFontDown.addEventListener("click", () => {
       state.fontSize = Math.max(13, (state.fontSize || 17) - 1);
@@ -366,11 +452,22 @@
       delete state.drawings[currentSet.id];
       delete state.strokes[currentSet.id];
       delete legacyImageCache[currentSet.id];
+      delete legacyMapCache[currentSet.id];
       saveState();
     });
 
     setupCanvasDrawing();
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Shift") shiftDown = true;
+    });
+    window.addEventListener("keyup", (e) => {
+      if (e.key === "Shift") shiftDown = false;
+    });
+    window.addEventListener("blur", () => {
+      shiftDown = false;
+    });
     window.addEventListener("resize", () => {
+      syncSidebarBackdrop();
       if (resizeRaf) return;
       resizeRaf = requestAnimationFrame(() => {
         resizeRaf = null;
@@ -464,7 +561,12 @@
           ${solved ? '<span class="pill solved">완료</span>' : ""}
         </div>
       `;
-      btn.addEventListener("click", () => selectSet(s.id));
+      btn.addEventListener("click", () => {
+        selectSet(s.id);
+        if (isMobileDrawer() && els.sidebar && !els.sidebar.classList.contains("collapsed")) {
+          setSidebarCollapsed(true);
+        }
+      });
       els.setList.appendChild(btn);
     });
   }
@@ -492,6 +594,7 @@
 
     currentCoreInfo = analyzeCoreCopyTargets(found);
     renderPassage(found);
+    clearEvidenceHighlight();
     renderQuestions(found);
     renderQaCards(found);
     renderGuide(found);
@@ -568,9 +671,10 @@
     });
   }
 
-  function highlightEvidence(indices) {
-    document.querySelectorAll(".sentence.evidence-hi").forEach((el) => el.classList.remove("evidence-hi"));
-    if (!indices || !indices.length) return;
+  function highlightEvidence(indices, sourceBtn) {
+    const isToggleOff = sourceBtn && sourceBtn.classList.contains("ev-active");
+    clearEvidenceHighlight();
+    if (isToggleOff || !indices || !indices.length) return;
     let firstEl = null;
     indices.forEach((idx) => {
       const el = els.passageBody.querySelector(`.sentence[data-idx="${idx}"]`);
@@ -579,9 +683,10 @@
         if (!firstEl) firstEl = el;
       }
     });
-    if (firstEl) {
-      firstEl.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
+    if (!firstEl) return;
+    if (sourceBtn) sourceBtn.classList.add("ev-active");
+    if (els.btnClearEvidence) els.btnClearEvidence.classList.remove("hidden");
+    firstEl.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
   function renderQuestions(setObj) {
@@ -656,7 +761,7 @@
         const evBtn = document.createElement("button");
         evBtn.className = "secondary-btn";
         evBtn.textContent = "🔎 근거 문장 보기";
-        evBtn.addEventListener("click", () => highlightEvidence(q.evidence_idx));
+        evBtn.addEventListener("click", () => highlightEvidence(q.evidence_idx, evBtn));
         actions.appendChild(evBtn);
       }
 
@@ -707,7 +812,7 @@
         const evBtn = document.createElement("button");
         evBtn.className = "secondary-btn";
         evBtn.textContent = "🔎 근거 문장";
-        evBtn.addEventListener("click", () => highlightEvidence(item.evidence_idx));
+        evBtn.addEventListener("click", () => highlightEvidence(item.evidence_idx, evBtn));
         btnRow.appendChild(evBtn);
       }
 
@@ -945,6 +1050,110 @@
     return img;
   }
 
+  // 이전 버전(비트맵) 필기를 본문 줄에 묶어 두기 위한 행(row) 매핑.
+  // 저장된 이미지는 픽셀 좌표만 있으므로, 기준 레이아웃에서 각 행이 속한
+  // 문장을 찾아 두고, 레이아웃이 바뀌면 그 문장의 이동량만큼 행을 옮겨 그린다.
+  function buildLegacyMap(setId, img) {
+    const cached = legacyMapCache[setId];
+    if (cached && cached.src === img.dataset.src) return cached;
+
+    const off = document.createElement("canvas");
+    off.width = img.naturalWidth;
+    off.height = img.naturalHeight;
+    const octx = off.getContext("2d", { willReadFrequently: true });
+    octx.drawImage(img, 0, 0);
+    let data;
+    try {
+      data = octx.getImageData(0, 0, off.width, off.height).data;
+    } catch (_) {
+      return null;
+    }
+
+    // 기준 레이아웃은 '필사 핵심 표시'를 끈 기본 상태로 측정한다.
+    const coreBlocks = Array.from(els.passageBody.querySelectorAll(".para-block.core-copy"));
+    coreBlocks.forEach((b) => b.classList.remove("core-copy"));
+    const layout = buildStrokeLayout();
+    coreBlocks.forEach((b) => b.classList.add("core-copy"));
+
+    const canvas = els.inkCanvas;
+    const canvasRect = canvas.getBoundingClientRect();
+    const sy = canvasRect.height ? canvas.height / canvasRect.height : 1;
+    const sentTops = new Map();
+    layout.sentences.forEach((s) => sentTops.set(s.idx, s.rects[0].top));
+
+    const bands = [];
+    let current = null;
+    for (let y = 0; y < off.height; y++) {
+      let hasContent = false;
+      const rowOffset = y * off.width * 4;
+      for (let x = 0; x < off.width; x++) {
+        if (data[rowOffset + x * 4 + 3] > 4) {
+          hasContent = true;
+          break;
+        }
+      }
+      if (!hasContent) {
+        current = null;
+        continue;
+      }
+
+      const clientY = canvasRect.top + y / sy;
+      let bestIdx = null;
+      let bestDist = Infinity;
+      layout.sentences.forEach((s) => {
+        s.rects.forEach((r) => {
+          const d = clientY < r.top ? r.top - clientY : clientY > r.bottom ? clientY - r.bottom : 0;
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = s.idx;
+          }
+        });
+      });
+
+      if (bestIdx && bestDist <= 40) {
+        if (!current || current.i !== bestIdx) {
+          current = { i: bestIdx, sy: y, sh: 1, offset: clientY - sentTops.get(bestIdx) };
+          bands.push(current);
+        } else {
+          current.sh = y - current.sy + 1;
+        }
+      } else {
+        current = null;
+      }
+    }
+
+    const map = { src: img.dataset.src, bands, width: off.width, height: off.height };
+    legacyMapCache[setId] = map;
+    return map;
+  }
+
+  function drawLegacyBitmap(ctx, setId, img) {
+    const map = buildLegacyMap(setId, img);
+    if (!map || !map.bands.length) {
+      ctx.drawImage(img, 0, 0);
+      return;
+    }
+    const canvas = els.inkCanvas;
+    const canvasRect = canvas.getBoundingClientRect();
+    const sy = canvasRect.height ? canvas.height / canvasRect.height : 1;
+    const sentenceMap = new Map();
+    els.passageBody.querySelectorAll(".sentence").forEach((span) => {
+      sentenceMap.set(String(span.dataset.idx), span);
+    });
+
+    map.bands.forEach((band) => {
+      const span = sentenceMap.get(String(band.i));
+      const rects = span ? span.getClientRects() : null;
+      let destY;
+      if (rects && rects.length) {
+        destY = (rects[0].top - canvasRect.top) * sy + band.offset * sy;
+      } else {
+        destY = band.sy;
+      }
+      ctx.drawImage(img, 0, band.sy, map.width, band.sh, 0, destY, canvas.width, band.sh);
+    });
+  }
+
   function redrawCanvas() {
     const canvas = els.inkCanvas;
     const ctx = canvas.getContext("2d");
@@ -959,7 +1168,7 @@
     const legacy = state.drawings[currentSet.id];
     if (legacy) {
       const img = getLegacyImage(currentSet.id, legacy);
-      if (img.complete && img.naturalWidth) ctx.drawImage(img, 0, 0);
+      if (img.complete && img.naturalWidth) drawLegacyBitmap(ctx, currentSet.id, img);
     }
 
     const strokes = state.strokes[currentSet.id] || [];
@@ -1010,15 +1219,39 @@
     });
   }
 
+  function getSnappedEndPoint(sx, sy, ex, ey) {
+    const dx = ex - sx;
+    const dy = ey - sy;
+    // 텍스트 줄에 맞추기 쉽도록 수평 ±15도 이내면 완벽한 수평 일직선으로 스냅
+    const angle = Math.abs((Math.atan2(dy, dx) * 180) / Math.PI);
+    if (angle < 15 || angle > 165) {
+      return { x: ex, y: sy };
+    }
+    // 수직 ±10도 이내면 수직 직선으로 스냅
+    if (Math.abs(angle - 90) < 10) {
+      return { x: sx, y: ey };
+    }
+    return { x: ex, y: ey };
+  }
+
   function setupCanvasDrawing() {
     const canvas = els.inkCanvas;
     const ctx = canvas.getContext("2d");
+    let strokeStartClient = null;
 
     function getPt(e) {
       const rect = canvas.getBoundingClientRect();
       return {
         x: (e.clientX - rect.left) * (canvas.width / rect.width),
         y: (e.clientY - rect.top) * (canvas.height / rect.height),
+      };
+    }
+
+    function clientToCanvas(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: (clientX - rect.left) * (canvas.width / rect.width),
+        y: (clientY - rect.top) * (canvas.height / rect.height),
       };
     }
 
@@ -1041,6 +1274,26 @@
       }
     }
 
+    function isStraightActive() {
+      return (
+        (currentTool === "pen" || currentTool === "highlighter") &&
+        (straightLineMode || shiftDown)
+      );
+    }
+
+    function drawStraightPreview(startClient, endClient) {
+      const a = clientToCanvas(startClient.x, startClient.y);
+      const b = clientToCanvas(endClient.x, endClient.y);
+      redrawCanvas();
+      ctx.save();
+      styleStroke(ctx);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     canvas.addEventListener("pointerdown", (e) => {
       if (currentTool === "scroll") return;
       isDrawing = true;
@@ -1049,15 +1302,38 @@
       strokeLayout = buildStrokeLayout();
       strokeScrollTop = els.passageScroll.scrollTop;
       lastAnchorClient = { x: e.clientX, y: e.clientY };
+      strokeStartClient = { x: e.clientX, y: e.clientY };
       currentStroke = {
         tool: currentTool,
         color: els.penColor.value,
         points: [findAnchor(e.clientX, e.clientY, strokeLayout)],
+        straight: isStraightActive(),
       };
     });
 
     canvas.addEventListener("pointermove", (e) => {
       if (!isDrawing || currentTool === "scroll") return;
+
+      if (els.passageScroll.scrollTop !== strokeScrollTop) {
+        strokeLayout = buildStrokeLayout();
+        strokeScrollTop = els.passageScroll.scrollTop;
+      }
+
+      const straight = isStraightActive();
+      if (straight && currentStroke && strokeStartClient) {
+        // 직선 모드: 시작점 → (수평/수직 보정된) 현재점까지 한 번에 미리보기
+        const startClient = strokeStartClient;
+        const snapped = getSnappedEndPoint(startClient.x, startClient.y, e.clientX, e.clientY);
+        currentStroke.straight = true;
+        currentStroke.points = [
+          findAnchor(startClient.x, startClient.y, strokeLayout),
+          findAnchor(snapped.x, snapped.y, strokeLayout),
+        ];
+        drawStraightPreview(startClient, snapped);
+        lastPt = getPt(e);
+        return;
+      }
+
       const pt = getPt(e);
       ctx.save();
       styleStroke(ctx);
@@ -1069,10 +1345,6 @@
       lastPt = pt;
 
       if (currentStroke) {
-        if (els.passageScroll.scrollTop !== strokeScrollTop) {
-          strokeLayout = buildStrokeLayout();
-          strokeScrollTop = els.passageScroll.scrollTop;
-        }
         const dx = e.clientX - lastAnchorClient.x;
         const dy = e.clientY - lastAnchorClient.y;
         if (dx * dx + dy * dy >= 4) {
@@ -1086,8 +1358,24 @@
       if (!isDrawing) return;
       isDrawing = false;
       lastPt = null;
+      let savedStraight = false;
       if (currentStroke) {
-        if (e && typeof e.clientX === "number" && lastAnchorClient) {
+        const hasEnd = e && typeof e.clientX === "number" && strokeStartClient;
+        if (currentStroke.straight) {
+          savedStraight = true;
+          if (hasEnd) {
+            if (els.passageScroll.scrollTop !== strokeScrollTop) {
+              strokeLayout = buildStrokeLayout();
+              strokeScrollTop = els.passageScroll.scrollTop;
+            }
+            const startClient = strokeStartClient;
+            const snapped = getSnappedEndPoint(startClient.x, startClient.y, e.clientX, e.clientY);
+            const startAnchor = findAnchor(startClient.x, startClient.y, strokeLayout);
+            const endAnchor = findAnchor(snapped.x, snapped.y, strokeLayout);
+            const moved = Math.hypot(e.clientX - startClient.x, e.clientY - startClient.y);
+            currentStroke.points = moved >= 1 ? [startAnchor, endAnchor] : [startAnchor];
+          }
+        } else if (hasEnd) {
           const dx = e.clientX - lastAnchorClient.x;
           const dy = e.clientY - lastAnchorClient.y;
           if (dx * dx + dy * dy >= 1) {
@@ -1098,11 +1386,16 @@
           if (!state.strokes[currentSet.id]) state.strokes[currentSet.id] = [];
           state.strokes[currentSet.id].push(currentStroke);
           saveState();
+          // 직선 미리보기는 저장된 벡터 획으로 다시 그려 정확히 고정한다.
+          if (savedStraight) redrawCanvas();
+        } else if (savedStraight) {
+          redrawCanvas();
         }
       }
       currentStroke = null;
       strokeLayout = null;
       lastAnchorClient = null;
+      strokeStartClient = null;
     };
 
     canvas.addEventListener("pointerup", endDraw);
